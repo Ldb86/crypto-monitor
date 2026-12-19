@@ -14,8 +14,7 @@ const TELEGRAM_CHAT_ID = process.env.CHAT_IDS.split(',');
 const STATE_FILE = process.env.BR_STATE_FILE
   ? path.resolve(process.env.BR_STATE_FILE)
   : path.join(__dirname, 'br-state.json');
-const FIVE_MINUTES = 5 * 60 * 1000;
-const FRACTAL_LENGTH = 2;
+const PIVOT_LENGTH = 2;
 const SETUP_TTL_DAYS = Number(process.env.BR_SETUP_TTL_DAYS || 7);
 const SETUP_TTL_MS = SETUP_TTL_DAYS * 24 * 60 * 60 * 1000;
 
@@ -24,33 +23,26 @@ if (!Number.isFinite(SETUP_TTL_DAYS) || SETUP_TTL_DAYS <= 0) {
 }
 
 const coins = [
-  'BTCUSDT', 'ETHUSDT', 'SOLUSDT',
-  'BNBUSDT', 'UNIUSDT', 'XRPUSDT',
-  'LTCUSDT', 'AAVEUSDT', 'SUIUSDT', 'ENAUSDT',
-  'ONDOUSDT', 'DOGEUSDT', 'PEPEUSDT',
-  'DOTUSDT', 'ATOMUSDT', 'HBARUSDT',
-  'TIAUSDT', 'SHIBUSDT', 'ICPUSDT', 'BCHUSDT','LINKUSDT', 'AVAXUSDT'
+  'BTCUSDT', 'ETHUSDT', 'AAVEUSDT'
 ];
 
 const coinEmojis = {
-  BTCUSDT: '🟠', ETHUSDT: '⚫', SOLUSDT: '🌞', BNBUSDT: '🌈', UNIUSDT: '🟣',
-  XRPUSDT: '🔵', LTCUSDT: '⚪', AAVEUSDT: '🔷', SUIUSDT: '🔹', ENAUSDT: '🟪',
-  ONDOUSDT: '🟤', DOGEUSDT: '🐶', DOTUSDT: '⚪', ATOMUSDT: '🌌', HBARUSDT: '🚀',
-  TIAUSDT: '🟡', SHIBUSDT: '🐕', PEPEUSDT: '🐸', ICPUSDT: '🌪', BCHUSDT:'⭐️', LINKUSDT:'⚡️',
-  AVAXUSDT:'🔥'
+  BTCUSDT: '🟠', ETHUSDT: '⚫', AAVEUSDT: '🔷'
 };
 
-const intervals = ['5m', '1h', '2h', '4h', '6h', '12h', '1d', '1w'];
+const breakoutIntervals = ['1h', '2h', '4h', '6h', '12h', '1d', '1w'];
+const confirmationIntervals = ['15m', '30m'];
 const intervalMap = {
-  '5m': '5', '1h': '60', '2h': '120',
-  '4h': '240', '6h': '360', '12h': '720', '1d': 'D', '1w': 'W'
+  '15m': '15', '30m': '30',
+  '1h': '60', '2h': '120', '4h': '240',
+  '6h': '360', '12h': '720', '1d': 'D', '1w': 'W'
 };
 
 // ──────────────── STATO ────────────────
 const lastSignals = {};
 coins.forEach(c => {
   lastSignals[c] = {};
-  intervals.forEach(tf => {
+  breakoutIntervals.forEach(tf => {
     lastSignals[c][tf] = {
       macd: null,
       lastDirection: null,
@@ -85,19 +77,14 @@ function saveState(state) {
 
 loadState(lastSignals);
 for (const symbol of coins) {
-  for (const interval of intervals) {
+  for (const interval of breakoutIntervals) {
     const setup = lastSignals[symbol][interval].activeBreakout;
     if (!setup) continue;
     setup.status ||= 'active';
-    setup.levelsReached ||= {};
-    setup.structure ||= Object.fromEntries(setup.fibLevels.map(({ label }) => [label, {
-      lastPivotHigh: null,
-      lastPivotLow: null,
-      chochReference: null,
-      reversalPivotTime: null
-    }]));
-    setup.breakout5mTime ??= null;
-    setup.lastProcessed5mCandleTime ??= null;
+    setup.confirmationState ||= {};
+    for (const confirmationInterval of confirmationIntervals) {
+      setup.confirmationState[confirmationInterval] ||= createConfirmationState();
+    }
     setup.breakoutNotified ??= true;
   }
 }
@@ -158,12 +145,12 @@ async function fetchKlines(symbol, interval, limit = 300, retries = 3, timeRange
   }
 }
 
-async function fetch5mHistory(symbol, startTime, endTime) {
+async function fetchIntervalHistory(symbol, interval, startTime, endTime) {
   const candles = [];
   let pageEnd = endTime;
 
   while (pageEnd >= startTime) {
-    const page = await fetchKlines(symbol, '5m', 1000, 3, {
+    const page = await fetchKlines(symbol, interval, 1000, 3, {
       start: startTime,
       end: pageEnd
     });
@@ -224,6 +211,24 @@ function getIntervalMilliseconds(interval) {
   return Number(match[1]) * (match[2] === 'm' ? 60 * 1000 : 60 * 60 * 1000);
 }
 
+function createStructureState() {
+  return {
+    lastPivotHigh: null,
+    lastPivotLow: null,
+    chochReference: null,
+    reversalPivotTime: null
+  };
+}
+
+function createConfirmationState() {
+  return {
+    levelsReached: {},
+    structure: {},
+    chochStructure: createStructureState(),
+    lastProcessedCandleTime: null
+  };
+}
+
 function createSetup({ symbol, interval, direction, breakoutCandle, rangeBox }) {
   const fibLevels = getFibLevels(rangeBox, direction);
   return {
@@ -235,15 +240,12 @@ function createSetup({ symbol, interval, direction, breakoutCandle, rangeBox }) 
     detectedAt: breakoutCandle.time + getIntervalMilliseconds(interval),
     rangeBox: { ...rangeBox },
     fibLevels,
-    levelsReached: {},
-    structure: Object.fromEntries(fibLevels.map(({ label }) => [label, {
-      lastPivotHigh: null,
-      lastPivotLow: null,
-      chochReference: null,
-      reversalPivotTime: null
-    }])),
-    breakout5mTime: null,
-    lastProcessed5mCandleTime: null,
+    confirmationState: Object.fromEntries(
+      confirmationIntervals.map(confirmationInterval => [
+        confirmationInterval,
+        createConfirmationState()
+      ])
+    ),
     breakoutNotified: false,
     retestNotified: false,
     status: 'active'
@@ -251,14 +253,16 @@ function createSetup({ symbol, interval, direction, breakoutCandle, rangeBox }) 
 }
 
 function findConfirmedPivot(candles, index) {
-  const pivotIndex = index - FRACTAL_LENGTH;
-  if (pivotIndex < FRACTAL_LENGTH) return null;
+  const pivotIndex = index - PIVOT_LENGTH;
+  if (pivotIndex < PIVOT_LENGTH) return null;
 
   const candidate = candles[pivotIndex];
-  const left = candles.slice(pivotIndex - FRACTAL_LENGTH, pivotIndex);
-  const right = candles.slice(pivotIndex + 1, index + 1);
-  const isHigh = [...left, ...right].every(candle => candidate.high > candle.high);
-  const isLow = [...left, ...right].every(candle => candidate.low < candle.low);
+  const neighbours = [
+    ...candles.slice(pivotIndex - PIVOT_LENGTH, pivotIndex),
+    ...candles.slice(pivotIndex + 1, index + 1)
+  ];
+  const isHigh = neighbours.every(candle => candidate.high > candle.high);
+  const isLow = neighbours.every(candle => candidate.low < candle.low);
 
   return {
     high: isHigh ? { price: candidate.high, time: candidate.time } : null,
@@ -266,47 +270,43 @@ function findConfirmedPivot(candles, index) {
   };
 }
 
-function processClosed5mCandles(setup, candles, now = Date.now()) {
+function processClosedConfirmationCandles(setup, candles, confirmationInterval, now = Date.now()) {
   if (setup.status !== 'active') return null;
   if (now - setup.detectedAt >= SETUP_TTL_MS) {
     setup.status = 'expired';
     return null;
   }
 
+  const intervalMs = getIntervalMilliseconds(confirmationInterval);
+  setup.confirmationState ||= {};
+  const confirmationState = setup.confirmationState[confirmationInterval] ||=
+    createConfirmationState();
+
   for (let index = 0; index < candles.length; index++) {
     const candle = candles[index];
-    if (candle.time + FIVE_MINUTES > now) continue;
+    if (candle.time + intervalMs > now) continue;
     if (
-      setup.lastProcessed5mCandleTime !== null &&
-      candle.time <= setup.lastProcessed5mCandleTime
+      confirmationState.lastProcessedCandleTime !== null &&
+      candle.time <= confirmationState.lastProcessedCandleTime
     ) continue;
-    if (candle.time < setup.breakoutCandleTime) {
-      setup.lastProcessed5mCandleTime = candle.time;
+    if (candle.time + intervalMs <= setup.detectedAt) {
+      confirmationState.lastProcessedCandleTime = candle.time;
       continue;
     }
 
-    const candleCloseTime = candle.time + FIVE_MINUTES;
-    if (setup.breakout5mTime === null) {
-      const breakoutConfirmed = setup.direction === 'long'
-        ? candle.close > setup.rangeBox.high
-        : candle.close < setup.rangeBox.low;
-      setup.lastProcessed5mCandleTime = candle.time;
-      if (breakoutConfirmed) setup.breakout5mTime = candleCloseTime;
-      continue;
-    }
-
+    const candleCloseTime = candle.time + intervalMs;
     const invalidated = setup.direction === 'long'
       ? candle.close < setup.rangeBox.low
       : candle.close > setup.rangeBox.high;
     if (invalidated) {
       setup.status = 'invalidated';
-      setup.lastProcessed5mCandleTime = candle.time;
+      confirmationState.lastProcessedCandleTime = candle.time;
       return null;
     }
 
     for (const level of setup.fibLevels) {
       if (candle.low <= level.price && candle.high >= level.price) {
-        setup.levelsReached[level.label] ||= {
+        confirmationState.levelsReached[level.label] ||= {
           price: level.price,
           time: candle.time,
           confirmedAt: candleCloseTime
@@ -316,11 +316,36 @@ function processClosed5mCandles(setup, candles, now = Date.now()) {
 
     const pivot = findConfirmedPivot(candles, index);
     if (pivot) {
+      const chochStructure = confirmationState.chochStructure;
+      if (pivot.high && pivot.high.time >= setup.detectedAt) {
+        if (
+          setup.direction === 'short' &&
+          chochStructure.lastPivotLow &&
+          pivot.high.time > chochStructure.lastPivotLow.time
+        ) {
+          chochStructure.chochReference = chochStructure.lastPivotLow;
+          chochStructure.reversalPivotTime = pivot.high.time;
+        }
+        chochStructure.lastPivotHigh = pivot.high;
+      }
+      if (pivot.low && pivot.low.time >= setup.detectedAt) {
+        if (
+          setup.direction === 'long' &&
+          chochStructure.lastPivotHigh &&
+          pivot.low.time > chochStructure.lastPivotHigh.time
+        ) {
+          chochStructure.chochReference = chochStructure.lastPivotHigh;
+          chochStructure.reversalPivotTime = pivot.low.time;
+        }
+        chochStructure.lastPivotLow = pivot.low;
+      }
+
       for (const level of setup.fibLevels) {
-        const reached = setup.levelsReached[level.label];
+        const reached = confirmationState.levelsReached[level.label];
         if (!reached) continue;
 
-        const structure = setup.structure[level.label];
+        const structure = confirmationState.structure[level.label] ||=
+          createStructureState();
         if (pivot.high && pivot.high.time >= reached.confirmedAt) {
           if (setup.direction === 'short' && structure.lastPivotLow) {
             structure.chochReference = structure.lastPivotLow;
@@ -339,9 +364,10 @@ function processClosed5mCandles(setup, candles, now = Date.now()) {
     }
 
     for (const level of setup.fibLevels) {
-      const reached = setup.levelsReached[level.label];
+      const reached = confirmationState.levelsReached[level.label];
       if (!reached) continue;
-      const structure = setup.structure[level.label];
+      const structure = confirmationState.structure[level.label] ||=
+        createStructureState();
       const chochConfirmed = structure.chochReference &&
         structure.reversalPivotTime !== null &&
         candle.time > structure.reversalPivotTime &&
@@ -351,8 +377,10 @@ function processClosed5mCandles(setup, candles, now = Date.now()) {
       if (chochConfirmed) {
         setup.retestNotified = true;
         setup.status = 'confirmed';
-        setup.lastProcessed5mCandleTime = candle.time;
+        confirmationState.lastProcessedCandleTime = candle.time;
         return {
+          type: 'fib-and-choch',
+          confirmationInterval,
           level,
           contact: reached,
           candle,
@@ -361,7 +389,33 @@ function processClosed5mCandles(setup, candles, now = Date.now()) {
       }
     }
 
-    setup.lastProcessed5mCandleTime = candle.time;
+    const chochStructure = confirmationState.chochStructure;
+    const standaloneChochConfirmed = chochStructure.chochReference &&
+      chochStructure.reversalPivotTime !== null &&
+      candle.time > chochStructure.reversalPivotTime &&
+      (setup.direction === 'short'
+        ? candle.close < chochStructure.chochReference.price
+        : candle.close > chochStructure.chochReference.price);
+    if (standaloneChochConfirmed) {
+      const reachedLevels = setup.fibLevels
+        .filter(level => confirmationState.levelsReached[level.label])
+        .map(level => ({
+          ...level,
+          contact: confirmationState.levelsReached[level.label]
+        }));
+      setup.retestNotified = true;
+      setup.status = 'confirmed';
+      confirmationState.lastProcessedCandleTime = candle.time;
+      return {
+        type: reachedLevels.length > 0 ? 'fib-and-choch' : 'choch-only',
+        confirmationInterval,
+        levels: reachedLevels,
+        candle,
+        chochReference: chochStructure.chochReference
+      };
+    }
+
+    confirmationState.lastProcessedCandleTime = candle.time;
   }
 
   return null;
@@ -486,7 +540,7 @@ ${isShortTF ? '⚠️' : ''} *Non rischiare più dell\'1–3% del tuo capitale t
 }
 
 async function monitorRetests(symbol) {
-  const activeSetups = intervals
+  const activeSetups = breakoutIntervals
     .map(interval => ({ interval, setup: lastSignals[symbol][interval].activeBreakout }))
     .filter(({ setup }) => setup && setup.status === 'active');
   if (activeSetups.length === 0) return;
@@ -504,34 +558,53 @@ async function monitorRetests(symbol) {
     return;
   }
 
-  const startTime = Math.min(...unexpiredSetups.map(({ setup }) => (
-    setup.lastProcessed5mCandleTime === null
-      ? setup.breakoutCandleTime - 2 * FIVE_MINUTES
-      : setup.lastProcessed5mCandleTime - 2 * FIVE_MINUTES
-  )));
-  const candles = await fetch5mHistory(symbol, startTime, currentTime);
-  if (candles.length === 0) return;
+  for (const confirmationInterval of confirmationIntervals) {
+    const intervalMs = getIntervalMilliseconds(confirmationInterval);
+    const startTime = Math.min(...unexpiredSetups.map(({ setup }) => {
+      const progress = setup.confirmationState?.[confirmationInterval];
+      return progress?.lastProcessedCandleTime === null || !progress?.lastProcessedCandleTime
+        ? setup.detectedAt - 2 * intervalMs
+        : progress.lastProcessedCandleTime - 2 * intervalMs;
+    }));
+    const candles = await fetchIntervalHistory(
+      symbol, confirmationInterval, startTime, currentTime
+    );
+    if (candles.length === 0) continue;
 
-  for (const { interval, setup } of unexpiredSetups) {
-    const confirmation = processClosed5mCandles(setup, candles, currentTime);
-    if (setup.status === 'invalidated') {
-      console.log(`${now()} ⛔ Setup BR ${symbol}[${interval}] invalidato`);
-    }
-    saveState(lastSignals);
-    if (!confirmation) continue;
+    for (const { interval, setup } of unexpiredSetups) {
+      if (setup.status !== 'active') continue;
+      const confirmation = processClosedConfirmationCandles(
+        setup, candles, confirmationInterval, currentTime
+      );
+      if (setup.status === 'invalidated') {
+        console.log(`${now()} ⛔ Setup BR ${symbol}[${interval}] invalidato`);
+      }
+      saveState(lastSignals);
+      if (!confirmation) continue;
 
-    const emoji = coinEmojis[symbol] || '🔸';
-    const msg = `
-🔄 ${emoji} *Retest + inversione 5m* su *${symbol}*
+      const emoji = coinEmojis[symbol] || '🔸';
+      const hasFibRetest = confirmation.type === 'fib-and-choch';
+      const fibDetails = confirmation.level
+        ? `• Livello Fibonacci ritestato: ${confirmation.level.label} — $${formatPrice(confirmation.level.price)}
+• Prezzo contatto Fib: $${formatPrice(confirmation.contact.price)}`
+        : confirmation.levels?.length
+          ? `• Livelli Fibonacci ritestati: ${confirmation.levels.map(({ label, price }) => `${label} — $${formatPrice(price)}`).join(', ')}`
+          : '• Retest Fibonacci: non rilevato (CHoCH autonomo)';
+      const msg = `
+🔄 ${emoji} *${hasFibRetest ? `Retest Fibonacci + CHoCH ${confirmationInterval}` : `Inversione CHoCH ${confirmationInterval}`}* su *${symbol}*
 Breakout ${setup.direction.toUpperCase()} del timeframe [${setup.interval}]
-• Prezzo attuale: $${formatPrice(confirmation.candle.close)}
-• Livello Fibonacci: ${confirmation.level.label} — $${formatPrice(confirmation.level.price)}
-• Prezzo contatto: $${formatPrice(confirmation.contact.price)}
-• Momento contatto: ${new Date(confirmation.contact.time).toLocaleString()}
-• CHoCH 5M confermato: chiusura ${setup.direction === 'short' ? 'sotto' : 'sopra'} $${formatPrice(confirmation.chochReference.price)}
+• Prezzo breakout memorizzato: $${formatPrice(setup.breakoutPrice)}
+${fibDetails}
+• Candela ${confirmationInterval} di conferma chiusa alle: ${new Date(confirmation.candle.time + intervalMs).toLocaleString()}
+• Open: $${formatPrice(confirmation.candle.open)}
+• High: $${formatPrice(confirmation.candle.high)}
+• Low: $${formatPrice(confirmation.candle.low)}
+• Close: $${formatPrice(confirmation.candle.close)}
+• Cambio struttura confermato: chiusura ${setup.direction === 'short' ? 'sotto' : 'sopra'} $${formatPrice(confirmation.chochReference.price)}
 `.trim();
 
-    await sendTelegramMessage(msg, symbol, `${interval} retest 5m`);
+      await sendTelegramMessage(msg, symbol, `${interval} setup ${confirmationInterval} confirm`);
+    }
   }
 }
 
@@ -541,7 +614,7 @@ async function checkMarket() {
   isChecking = true;
   try {
     for (const c of coins) {
-      for (const tf of intervals) {
+      for (const tf of breakoutIntervals) {
         await analyze(c, tf);
         await new Promise(r => setTimeout(r, 350));
       }

@@ -19,43 +19,23 @@ if (!TELEGRAM_TOKEN.length || TELEGRAM_TOKEN.length !== TELEGRAM_CHAT_ID.length)
 const STATE_FILE = path.join(__dirname, 'br-memory.json');
 
 const coins = [
-  'BTCUSDT', 'ETHUSDT', 'SOLUSDT',
-  'BNBUSDT', 'UNIUSDT', 'XRPUSDT',
-  'LTCUSDT', 'AAVEUSDT', 'SUIUSDT', 'ENAUSDT',
-  'ONDOUSDT', 'DOGEUSDT', 'PEPEUSDT',
-  'DOTUSDT', 'ATOMUSDT', 'HBARUSDT',
-  'TIAUSDT', 'SHIBUSDT', 'ICPUSDT', 'BCHUSDT',
-  'LINKUSDT', 'AVAXUSDT'
+  'BTCUSDT', 'ETHUSDT', 'AAVEUSDT'
 ];
 
 const coinEmojis = {
-  BTCUSDT: '🟠', ETHUSDT: '⚫', SOLUSDT: '🌞',
-  BNBUSDT: '🌈', UNIUSDT: '🟣', XRPUSDT: '🔵',
-  LTCUSDT: '⚪', AAVEUSDT: '🔷', SUIUSDT: '🔹',
-  ENAUSDT: '🟪', ONDOUSDT: '🟤', DOGEUSDT: '🐶',
-  DOTUSDT: '⚪', ATOMUSDT: '🌌', HBARUSDT: '🚀',
-  TIAUSDT: '🟡', SHIBUSDT: '🐕', PEPEUSDT: '🐸',
-  ICPUSDT: '🌪', BCHUSDT: '⭐️', LINKUSDT: '⚡️',
-  AVAXUSDT: '🔥'
+  BTCUSDT: '🟠', ETHUSDT: '⚫', AAVEUSDT: '🔷'
 };
 
-const intervals = ['5m', '1h', '2h', '4h', '6h', '12h', '1d', '1w'];
+const intervals = ['15m', '30m'];
 
 const intervalMap = {
-  '5m': '5', '1h': '60', '2h': '120',
-  '4h': '240', '6h': '360', '12h': '720',
-  '1d': 'D', '1w': 'W'
+  '15m': '15', '30m': '30'
 };
 
+
 const INTERVAL_MS = {
-  '5m': 5 * 60 * 1000,
-  '1h': 3600000,
-  '2h': 7200000,
-  '4h': 14400000,
-  '6h': 21600000,
-  '12h': 43200000,
-  '1d': 86400000,
-  '1w': 604800000
+  '15m': 15 * 60 * 1000,
+  '30m': 30 * 60 * 1000
 };
 
 const FIVE_MINUTES = 300000;

@@ -42,7 +42,8 @@ coins.forEach(c => {
     lastSignals[c][tf] = {
       macd: null,
       breakoutDone: false,
-      lastDirection: null
+      lastDirection: null,
+      lastProcessedCandleTime: null
     };
   });
 });
@@ -125,7 +126,15 @@ async function analyze(symbol, interval) {
   const klines = await fetchKlines(symbol, interval, 300);
   if (klines.length < 60) return;
 
-  const prices = klines.map(k => k.close);
+  // Analisi su candela chiusa: Bybit restituisce anche la candela live per ultima.
+  const closedKlines = klines.slice(0, -1);
+  const closedCandle = closedKlines.at(-1);
+  if (!closedCandle) return;
+
+  const state = lastSignals[symbol][interval];
+  if (state.lastProcessedCandleTime === closedCandle.time) return;
+
+  const prices = closedKlines.map(k => k.close);
   const ema12 = EMA.calculate({ period: 12, values: prices }).at(-1);
   const ema26 = EMA.calculate({ period: 26, values: prices }).at(-1);
   const ema50 = EMA.calculate({ period: 50, values: prices }).at(-1);
@@ -145,11 +154,14 @@ async function analyze(symbol, interval) {
 
   if (crossover) {
     console.log(`${now()} ⚡ ${symbol}[${interval}] MACD ${crossover} rilevato`);
+    state.macd = crossover;
   }
 
-  const lastPrice = prices.at(-1);
-  const rangeBox = getRangeBox(klines);
-  const state = lastSignals[symbol][interval];
+  const lastPrice = closedCandle.close;
+
+  // Il range usa le 20 candele chiuse precedenti alla candela di breakout.
+  const rangeBox = getRangeBox(closedKlines);
+  if (!Number.isFinite(rangeBox.size) || rangeBox.size <= 0) return;
 
   const breakout =
     lastPrice > rangeBox.high ? 'up' :
@@ -160,8 +172,7 @@ async function analyze(symbol, interval) {
     state.breakoutDone = false;
   }
 
-  // Aggiorna MACD
-  if (crossover) state.macd = crossover;
+  state.lastProcessedCandleTime = closedCandle.time;
 
   // Invio segnale su breakout reale
   if (
@@ -227,4 +238,5 @@ async function checkMarket() {
   }
 }
 
+checkMarket();
 setInterval(checkMarket, 60 * 1000);
