@@ -39,7 +39,7 @@ const intervalMap = {
 const lastSignals = {};
 coins.forEach(c => {
   lastSignals[c] = {};
-  breakoutTimeframes.forEach(tf => {
+  confirmationIntervals.forEach(tf => {
     lastSignals[c][tf] = {
       macd: null,
       lastDirection: null,
@@ -74,7 +74,7 @@ function saveState(state) {
 
 loadState(lastSignals);
 for (const symbol of coins) {
-  for (const interval of breakoutTimeframes) {
+  for (const interval of confirmationIntervals) {
     const setup = lastSignals[symbol][interval].activeBreakout;
     if (!setup) continue;
     setup.status ||= 'active';
@@ -513,7 +513,7 @@ async function analyze(symbol, interval) {
 }
 
 async function monitorRetests(symbol) {
-  const activeSetups = breakoutTimeframes
+  const activeSetups = confirmationIntervals
     .map(interval => ({ interval, setup: lastSignals[symbol][interval].activeBreakout }))
     .filter(({ setup }) => setup && setup.status === 'active');
   if (activeSetups.length === 0) return;
@@ -609,7 +609,7 @@ async function checkMarket() {
   isChecking = true;
   try {
     for (const c of coins) {
-      for (const tf of breakoutTimeframes) {
+      for (const tf of confirmationIntervals) {
         await analyze(c, tf);
         await new Promise(r => setTimeout(r, 350));
       }
