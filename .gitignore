@@ -8,3 +8,5 @@ package-lock.json
 code-worksFine/
 otherCodes/
 utils/deployRailway/
+services/BR/br-state.json
+services/BR/br-state.json.*.tmp

@@ -11,3 +11,16 @@
 //EMA12.JS = incrocio EMA12 + banda di Bollinger > funzionanate
 //triangleToCheck.js = incrocio EMA12 + banda di Bollinger + rottura del triangolo
 //breakTriangle.js = rottura del triangolo, ma con check su BB e EMA12 solo nel messaggio
+
+
+
+//SERVICES ON RAILWAYS:
+    // bandaBellingerSource Repo: Ldb86/crypto-monitor
+    //Root Directory: /
+    //Watch Paths: /services/bandaBellinger/**
+    //Deploy/Custom Start Command: cd services/bandaBellinger && npm install && npm start
+
+    //breakTriangle: Repo: Ldb86/crypto-monitor
+    //Root Directory: services/breakTriangle
+    //Watch Paths: /services/breakTriangle/**
+    //Deploy/Custom Start Command: npm start
