@@ -30,19 +30,16 @@ const coinEmojis = {
   BTCUSDT: '🟠', ETHUSDT: '⚫', AAVEUSDT: '🔷'
 };
 
-const breakoutIntervals = ['1h', '2h', '4h', '6h', '12h', '1d', '1w'];
 const confirmationIntervals = ['15m', '30m'];
 const intervalMap = {
   '15m': '15', '30m': '30',
-  '1h': '60', '2h': '120', '4h': '240',
-  '6h': '360', '12h': '720', '1d': 'D', '1w': 'W'
 };
 
 // ──────────────── STATO ────────────────
 const lastSignals = {};
 coins.forEach(c => {
   lastSignals[c] = {};
-  breakoutIntervals.forEach(tf => {
+  breakoutTimeframes.forEach(tf => {
     lastSignals[c][tf] = {
       macd: null,
       lastDirection: null,
@@ -77,7 +74,7 @@ function saveState(state) {
 
 loadState(lastSignals);
 for (const symbol of coins) {
-  for (const interval of breakoutIntervals) {
+  for (const interval of breakoutTimeframes) {
     const setup = lastSignals[symbol][interval].activeBreakout;
     if (!setup) continue;
     setup.status ||= 'active';
@@ -86,6 +83,10 @@ for (const symbol of coins) {
       setup.confirmationState[confirmationInterval] ||= createConfirmationState();
     }
     setup.breakoutNotified ??= true;
+    setup.rangeRetestNotified ??= false;
+    setup.livePriceAtBreakout ??= null;
+    setup.breakoutCandleTime ??= setup.detectedAt - getIntervalMilliseconds(interval);
+    setup.breakoutCandleCloseTime ??= setup.detectedAt;
   }
 }
 
@@ -169,6 +170,20 @@ async function fetchIntervalHistory(symbol, interval, startTime, endTime) {
     .sort((a, b) => a.time - b.time);
 }
 
+async function fetchCurrentPrice(symbol) {
+  try {
+    const res = await axios.get('https://api.bybit.com/v5/market/tickers', {
+      params: { category: 'spot', symbol },
+      timeout: 10000
+    });
+    const price = Number(res.data?.result?.list?.[0]?.lastPrice);
+    return Number.isFinite(price) && price > 0 ? price : null;
+  } catch (error) {
+    console.warn(`${now()} ⚠️ Prezzo live ${symbol} non disponibile: ${error.message}`);
+    return null;
+  }
+}
+
 // ──────────────── HELPERS ────────────────
 function formatPrice(p) {
   if (!p || isNaN(p)) return 'N/A';
@@ -231,13 +246,16 @@ function createConfirmationState() {
 
 function createSetup({ symbol, interval, direction, breakoutCandle, rangeBox }) {
   const fibLevels = getFibLevels(rangeBox, direction);
+  const breakoutCandleCloseTime =
+    breakoutCandle.time + getIntervalMilliseconds(interval);
   return {
     id: `${symbol}-${interval}-${breakoutCandle.time}-${direction}`,
     direction,
     interval,
     breakoutPrice: breakoutCandle.close,
     breakoutCandleTime: breakoutCandle.time,
-    detectedAt: breakoutCandle.time + getIntervalMilliseconds(interval),
+    breakoutCandleCloseTime,
+    detectedAt: breakoutCandleCloseTime,
     rangeBox: { ...rangeBox },
     fibLevels,
     confirmationState: Object.fromEntries(
@@ -247,7 +265,9 @@ function createSetup({ symbol, interval, direction, breakoutCandle, rangeBox }) 
       ])
     ),
     breakoutNotified: false,
+    livePriceAtBreakout: null,
     retestNotified: false,
+    rangeRetestNotified: false,
     status: 'active'
   };
 }
@@ -289,10 +309,7 @@ function processClosedConfirmationCandles(setup, candles, confirmationInterval, 
       confirmationState.lastProcessedCandleTime !== null &&
       candle.time <= confirmationState.lastProcessedCandleTime
     ) continue;
-    if (candle.time + intervalMs <= setup.detectedAt) {
-      confirmationState.lastProcessedCandleTime = candle.time;
-      continue;
-    }
+    if (candle.time + intervalMs <= setup.breakoutCandleTime) continue;
 
     const candleCloseTime = candle.time + intervalMs;
     const invalidated = setup.direction === 'long'
@@ -317,7 +334,7 @@ function processClosedConfirmationCandles(setup, candles, confirmationInterval, 
     const pivot = findConfirmedPivot(candles, index);
     if (pivot) {
       const chochStructure = confirmationState.chochStructure;
-      if (pivot.high && pivot.high.time >= setup.detectedAt) {
+      if (pivot.high && pivot.high.time >= setup.breakoutCandleTime) {
         if (
           setup.direction === 'short' &&
           chochStructure.lastPivotLow &&
@@ -328,7 +345,7 @@ function processClosedConfirmationCandles(setup, candles, confirmationInterval, 
         }
         chochStructure.lastPivotHigh = pivot.high;
       }
-      if (pivot.low && pivot.low.time >= setup.detectedAt) {
+      if (pivot.low && pivot.low.time >= setup.breakoutCandleTime) {
         if (
           setup.direction === 'long' &&
           chochStructure.lastPivotHigh &&
@@ -492,55 +509,11 @@ async function analyze(symbol, interval) {
     saveState(lastSignals);
 
     console.log(`${now()} 🚀 ${symbol}[${interval}] breakout ${breakout} → ${direction.toUpperCase()}`);
-
-    await sendSignal(
-      symbol, interval, lastPrice, rangeBox, ema12, ema26, ema50, ema200,
-      direction, state.activeBreakout.fibLevels
-    );
   }
 }
 
-// ──────────────── INVIO MESSAGGIO ────────────────
-async function sendSignal(symbol, interval, lastPrice, rangeBox, ema12, ema26, ema50, ema200, direction, fibLevels) {
-  const emoji = coinEmojis[symbol] || '🔸';
-  const isShortTF = interval === '15m' || interval === '30m';
-  const boxSize = isNaN(rangeBox.size) || rangeBox.size <= 0 ? lastPrice * 0.01 : rangeBox.size;
-  const tp = direction === 'long' ? lastPrice + boxSize : lastPrice - boxSize;
-  const sl = direction === 'long' ? lastPrice - boxSize * 0.5 : lastPrice + boxSize * 0.5;
-
-  const msg = `
-✋ ${emoji} *BREAKOUT Range Box* su *${symbol}* [${interval}]
-${direction === 'long' ? '🟢 LONG formazione' : '🔴 SHORT formazione'} | Prezzo: $${formatPrice(lastPrice)} *(BR)*
-
-📦 Box (ultime 20 candele)
-• High: $${formatPrice(rangeBox.high)}
-• Low:  $${formatPrice(rangeBox.low)}
-• Size: $${formatPrice(rangeBox.size)}
-
-🎯 Zona operativa (Fibonacci)
-• 38,2%: $${formatPrice(fibLevels[0].price)}
-• 50%:   $${formatPrice(fibLevels[1].price)}
-• 61,8%: $${formatPrice(fibLevels[2].price)}
-• 78,6% (controllo): $${formatPrice(fibLevels[3].price)}
-
-📈 EMA:
-• 12:  $${formatPrice(ema12)}
-• 26:  $${formatPrice(ema26)}
-• 50:  $${formatPrice(ema50)}
-• 200: $${formatPrice(ema200)}
-
-🎯 TP: $${formatPrice(tp)}
-🛑 SL: $${formatPrice(sl)}
-
-
-${isShortTF ? '⚠️' : ''} *Non rischiare più dell\'1–3% del tuo capitale totale*
-`.trim();
-
-  await sendTelegramMessage(msg, symbol, interval);
-}
-
 async function monitorRetests(symbol) {
-  const activeSetups = breakoutIntervals
+  const activeSetups = breakoutTimeframes
     .map(interval => ({ interval, setup: lastSignals[symbol][interval].activeBreakout }))
     .filter(({ setup }) => setup && setup.status === 'active');
   if (activeSetups.length === 0) return;
@@ -558,12 +531,14 @@ async function monitorRetests(symbol) {
     return;
   }
 
+  const livePrice = await fetchCurrentPrice(symbol);
+
   for (const confirmationInterval of confirmationIntervals) {
     const intervalMs = getIntervalMilliseconds(confirmationInterval);
     const startTime = Math.min(...unexpiredSetups.map(({ setup }) => {
       const progress = setup.confirmationState?.[confirmationInterval];
       return progress?.lastProcessedCandleTime === null || !progress?.lastProcessedCandleTime
-        ? setup.detectedAt - 2 * intervalMs
+        ? setup.breakoutCandleTime - 2 * intervalMs
         : progress.lastProcessedCandleTime - 2 * intervalMs;
     }));
     const candles = await fetchIntervalHistory(
@@ -581,19 +556,39 @@ async function monitorRetests(symbol) {
       }
       saveState(lastSignals);
       if (!confirmation) continue;
+      if (confirmation.type === 'range-retest') continue;
 
       const emoji = coinEmojis[symbol] || '🔸';
       const hasFibRetest = confirmation.type === 'fib-and-choch';
-      const fibDetails = confirmation.level
-        ? `• Livello Fibonacci ritestato: ${confirmation.level.label} — $${formatPrice(confirmation.level.price)}
-• Prezzo contatto Fib: $${formatPrice(confirmation.contact.price)}`
-        : confirmation.levels?.length
-          ? `• Livelli Fibonacci ritestati: ${confirmation.levels.map(({ label, price }) => `${label} — $${formatPrice(price)}`).join(', ')}`
-          : '• Retest Fibonacci: non rilevato (CHoCH autonomo)';
+      const reachedByLabel = new Map(
+        (confirmation.levels?.length
+          ? confirmation.levels
+          : confirmation.level
+            ? [{ label: confirmation.level.label, price: confirmation.level.price, contact: confirmation.contact }]
+            : []
+        ).map(level => [level.label, level])
+      );
+      const fibDetails = [
+        '• Livelli Fibonacci:',
+        ...setup.fibLevels.map(level => {
+          const reached = reachedByLabel.get(level.label);
+          return reached
+            ? `  • ${level.label}: $${formatPrice(level.price)} — raggiunto` +
+              (reached.contact?.price != null
+                ? ` / contatto $${formatPrice(reached.contact.price)}`
+                : '')
+            : `  • ${level.label}: $${formatPrice(level.price)} — non raggiunto`;
+        }),
+        hasFibRetest
+          ? '• Retest Fibonacci confermato: sì'
+          : '• Retest Fibonacci confermato: no'
+      ].join('\n');
       const msg = `
 🔄 ${emoji} *${hasFibRetest ? `Retest Fibonacci + CHoCH ${confirmationInterval}` : `Inversione CHoCH ${confirmationInterval}`}* su *${symbol}*
 Breakout ${setup.direction.toUpperCase()} del timeframe [${setup.interval}]
-• Prezzo breakout memorizzato: $${formatPrice(setup.breakoutPrice)}
+• Prezzo live: $${formatPrice(livePrice ?? confirmation.candle.close)}
+• Prezzo alla chiusura breakout: $${formatPrice(setup.breakoutPrice)}
+• Chiusura breakout alle: ${new Date(setup.breakoutCandleCloseTime).toLocaleString()}
 ${fibDetails}
 • Candela ${confirmationInterval} di conferma chiusa alle: ${new Date(confirmation.candle.time + intervalMs).toLocaleString()}
 • Open: $${formatPrice(confirmation.candle.open)}
@@ -614,7 +609,7 @@ async function checkMarket() {
   isChecking = true;
   try {
     for (const c of coins) {
-      for (const tf of breakoutIntervals) {
+      for (const tf of breakoutTimeframes) {
         await analyze(c, tf);
         await new Promise(r => setTimeout(r, 350));
       }
@@ -625,4 +620,5 @@ async function checkMarket() {
   }
 }
 
+checkMarket();
 setInterval(checkMarket, 60 * 1000);

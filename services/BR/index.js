@@ -13,24 +13,20 @@ const TELEGRAM_CHAT_ID = process.env.CHAT_IDS.split(',');
 
 const coins = [
   'BTCUSDT', 'ETHUSDT', 'SOLUSDT',
-  'BNBUSDT', 'UNIUSDT', 'XRPUSDT',
-  'LTCUSDT', 'AAVEUSDT', 'SUIUSDT', 'ENAUSDT',
-  'ONDOUSDT', 'DOGEUSDT', 'PEPEUSDT',
-  'DOTUSDT', 'ATOMUSDT', 'HBARUSDT',
-  'TIAUSDT', 'SHIBUSDT', 'ICPUSDT', 'BCHUSDT','LINKUSDT', 'AVAXUSDT'
+  'BNBUSDT', 'XRPUSDT', 'AAVEUSDT', 'SUIUSDT', 'ENAUSDT',
+  'DOGEUSDT', 'ATOMUSDT', 'AVAXUSDT'
 ];
 
 const coinEmojis = {
-  BTCUSDT: '🟠', ETHUSDT: '⚫', SOLUSDT: '🌞', BNBUSDT: '🌈', UNIUSDT: '🟣',
-  XRPUSDT: '🔵', LTCUSDT: '⚪', AAVEUSDT: '🔷', SUIUSDT: '🔹', ENAUSDT: '🟪',
-  ONDOUSDT: '🟤', DOGEUSDT: '🐶', DOTUSDT: '⚪', ATOMUSDT: '🌌', HBARUSDT: '🚀',
-  TIAUSDT: '🟡', SHIBUSDT: '🐕', PEPEUSDT: '🐸', ICPUSDT: '🌪', BCHUSDT:'⭐️', LINKUSDT:'⚡️', 
+  BTCUSDT: '🟠', ETHUSDT: '⚫', SOLUSDT: '🌞', BNBUSDT: '🌈', 
+  XRPUSDT: '🔵', AAVEUSDT: '🔷', SUIUSDT: '🔹', ENAUSDT: '🟪',
+  DOGEUSDT: '🐶', ATOMUSDT: '🌌', 
   AVAXUSDT:'🔥'
 };
 
-const intervals = ['1h', '2h', '4h', '6h', '12h', '1d', '1w'];
+const intervals = ['5m', '2h', '4h', '6h', '12h', '1d', '1w'];
 const intervalMap = {
-  '1h': '60', '2h': '120',
+  '5m': '5', '2h': '120',
   '4h': '240', '6h': '360', '12h': '720', '1d': 'D', '1w': 'W'
 };
 
