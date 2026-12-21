@@ -7,74 +7,70 @@ const { EMA, MACD } = require('technicalindicators');
 const app = express();
 const PORT = process.env.PORT || 3000;
 
-const TELEGRAM_TOKEN = (process.env.BOT_TOKENS || '').split(',').filter(Boolean);
-const TELEGRAM_CHAT_ID = (process.env.CHAT_IDS || '').split(',').filter(Boolean);
+const TELEGRAM_TOKEN = (process.env.BOT_TOKENS || '').split(',').map(x => x.trim()).filter(Boolean);
+const TELEGRAM_CHAT_ID = (process.env.CHAT_IDS || '').split(',').map(x => x.trim()).filter(Boolean);
 
 if (!TELEGRAM_TOKEN.length || TELEGRAM_TOKEN.length !== TELEGRAM_CHAT_ID.length) {
   throw new Error('BOT_TOKENS e CHAT_IDS devono contenere lo stesso numero di elementi.');
 }
 
-const coins = [
-  'BTCUSDT', 'ETHUSDT', 'SOLUSDT',
-  'BNBUSDT', 'UNIUSDT', 'XRPUSDT',
-  'LTCUSDT', 'AAVEUSDT', 'SUIUSDT', 'ENAUSDT',
-  'ONDOUSDT', 'DOGEUSDT', 'PEPEUSDT',
-  'DOTUSDT', 'ATOMUSDT', 'HBARUSDT',
-  'TIAUSDT', 'SHIBUSDT', 'ICPUSDT',
-  'BCHUSDT', 'LINKUSDT', 'AVAXUSDT'
-];
+const coins = ['BTCUSDT', 'ETHUSDT', 'AAVEUSDT'];
 
 const coinEmojis = {
-  BTCUSDT: '🟠', ETHUSDT: '⚫', SOLUSDT: '🌞',
-  BNBUSDT: '🌈', UNIUSDT: '🟣', XRPUSDT: '🔵',
-  LTCUSDT: '⚪', AAVEUSDT: '🔷', SUIUSDT: '🔹',
-  ENAUSDT: '🟪', ONDOUSDT: '🟤', DOGEUSDT: '🐶',
-  DOTUSDT: '⚪', ATOMUSDT: '🌌', HBARUSDT: '🚀',
-  TIAUSDT: '🟡', SHIBUSDT: '🐕', PEPEUSDT: '🐸',
-  ICPUSDT: '🌪', BCHUSDT: '⭐️',
-  LINKUSDT: '⚡️', AVAXUSDT: '🔥'
+  BTCUSDT: '🟠',
+  ETHUSDT: '⚫',
+  AAVEUSDT: '🔷'
 };
 
-const intervals = ['15m', '30m'];
+// RANGE BOX: SOLO 15M E 30M
+const breakoutIntervals = ['15m', '30m'];
 
 const intervalMap = {
+  '3m': '3',
+  '5m': '5',
   '15m': '15',
-  '30m': '30',
+  '30m': '30'
 };
 
-// ─────────────────────────────
-// CONFIGURAZIONE
-// ─────────────────────────────
+const CANDLE_DURATION = {
+  '3m': 3 * 60 * 1000,
+  '5m': 5 * 60 * 1000,
+  '15m': 15 * 60 * 1000,
+  '30m': 30 * 60 * 1000
+};
 
-const FIB_LEVELS = [0.38, 0.50, 0.618];
-
-// Tolleranza sul retest: 0.15% del prezzo del livello
+const FIB_LEVELS = [0.236, 0.382, 0.50, 0.618, 0.70, 0.786];
 const RETEST_TOLERANCE = 0.0015;
 
-// ─────────────────────────────
-// STATO
-// ─────────────────────────────
+// PARAMETRI CAMBIO STRUTTURA 3M
+const SWING_LEFT = 2;
+const SWING_RIGHT = 2;
 
 const lastSignals = {};
+const structureStates = {};
 
 coins.forEach(symbol => {
   lastSignals[symbol] = {};
 
-  intervals.forEach(tf => {
+  breakoutIntervals.forEach(tf => {
     lastSignals[symbol][tf] = {
       breakoutDone: false,
       lastDirection: null,
       lastClosedTime: null
     };
   });
+
+  structureStates[symbol] = {
+    lastClosedTime: null,
+    lastSwingHigh: null,
+    lastSwingLow: null,
+    lastBrokenHigh: null,
+    lastBrokenLow: null,
+    trend: null
+  };
 });
 
-// Breakout ancora da monitorare sul timeframe 5M
 const activeBreakouts = [];
-
-// ─────────────────────────────
-// UTILITY
-// ─────────────────────────────
 
 function now() {
   return `[${new Date().toLocaleTimeString()}]`;
@@ -82,64 +78,44 @@ function now() {
 
 function formatPrice(p) {
   if (!Number.isFinite(p)) return 'N/A';
-
   if (p < 0.01) return p.toFixed(9);
   if (p < 1) return p.toFixed(4);
-
   return p.toFixed(2);
 }
 
 function getCandleDuration(interval) {
-  const durations = {
-    '5m': 5 * 60 * 1000,
-    '1h': 60 * 60 * 1000,
-    '2h': 2 * 60 * 60 * 1000,
-    '4h': 4 * 60 * 60 * 1000,
-    '6h': 6 * 60 * 60 * 1000,
-    '12h': 12 * 60 * 60 * 1000,
-    '1d': 24 * 60 * 60 * 1000,
-    '1w': 7 * 24 * 60 * 60 * 1000
-  };
-
-  return durations[interval];
+  return CANDLE_DURATION[interval];
 }
 
 function getClosedKlines(klines, interval) {
   const duration = getCandleDuration(interval);
+  if (!duration) return [];
+
   const currentTime = Date.now();
 
-  return klines.filter(candle => {
-    return candle.time + duration <= currentTime;
-  });
+  return klines.filter(candle =>
+    candle.time + duration <= currentTime
+  );
 }
 
-// ─────────────────────────────
 // SERVER
-// ─────────────────────────────
-
 app.get('/', (req, res) => {
-  res.send('✅ MACD + Range Box + Fibonacci Retest Bot attivo');
+  res.send('BOT BR-NEW attivo');
 });
 
 app.listen(PORT, () => {
   console.log(`🚀 Server in ascolto sulla porta ${PORT}`);
 });
 
-// ─────────────────────────────
 // TELEGRAM
-// ─────────────────────────────
-
 async function sendTelegramMessage(msg, symbol, interval) {
-
   for (let i = 0; i < TELEGRAM_TOKEN.length; i++) {
-
     const url =
-      `https://api.telegram.org/bot${TELEGRAM_TOKEN[i].trim()}/sendMessage`;
+      `https://api.telegram.org/bot${TELEGRAM_TOKEN[i]}/sendMessage`;
 
     try {
-
       await axios.post(url, {
-        chat_id: TELEGRAM_CHAT_ID[i].trim(),
+        chat_id: TELEGRAM_CHAT_ID[i],
         text: `🤖 *BOT: BR-NEW (newBR.js)*\n\n${msg}`,
         parse_mode: 'Markdown'
       });
@@ -149,31 +125,15 @@ async function sendTelegramMessage(msg, symbol, interval) {
       );
 
     } catch (e) {
-
-      console.error(
-        `${now()} ❌ Telegram error:`,
-        e.message
-      );
-
+      console.error(`${now()} ❌ Telegram error:`, e.message);
     }
   }
 }
 
-// ─────────────────────────────
 // BYBIT DATA
-// ─────────────────────────────
-
-async function fetchKlines(
-  symbol,
-  interval,
-  limit = 300,
-  retries = 3
-) {
-
+async function fetchKlines(symbol, interval, limit = 300, retries = 3) {
   for (let attempt = 1; attempt <= retries; attempt++) {
-
     try {
-
       const res = await axios.get(
         'https://api.bybit.com/v5/market/kline',
         {
@@ -187,6 +147,10 @@ async function fetchKlines(
         }
       );
 
+      if (res.data.retCode !== 0) {
+        throw new Error(res.data.retMsg || 'Errore API Bybit');
+      }
+
       return res.data.result.list.reverse().map(k => ({
         time: Number(k[0]),
         open: Number(k[1]),
@@ -197,7 +161,6 @@ async function fetchKlines(
       }));
 
     } catch (err) {
-
       console.warn(
         `${now()} ⚠️ ${symbol}[${interval}] tentativo ${attempt}: ${err.message}`
       );
@@ -211,12 +174,8 @@ async function fetchKlines(
   return [];
 }
 
-// ─────────────────────────────
 // RANGE BOX
-// ─────────────────────────────
-
 function getRangeBox(klines, lookback = 20) {
-
   if (klines.length < lookback + 1) {
     return {
       high: NaN,
@@ -237,31 +196,16 @@ function getRangeBox(klines, lookback = 20) {
   };
 }
 
-// ─────────────────────────────
-// CALCOLO FIBONACCI
-// ─────────────────────────────
-
+// FIBONACCI
 function calculateFibZones(rangeBox, direction) {
-
   const zones = [];
 
   for (const fib of FIB_LEVELS) {
-
     const distance = rangeBox.size * fib;
 
-    let price;
-
-    if (direction === 'short') {
-
-      // SHORT: minimo box + distanza Fibonacci
-      price = rangeBox.low + distance;
-
-    } else {
-
-      // LONG: massimo box + distanza Fibonacci
-      price = rangeBox.high + distance;
-
-    }
+    const price = direction === 'short'
+      ? rangeBox.low + distance
+      : rangeBox.high + distance;
 
     zones.push({
       fib,
@@ -273,10 +217,7 @@ function calculateFibZones(rangeBox, direction) {
   return zones;
 }
 
-// ─────────────────────────────
-// MESSAGGIO BREAKOUT
-// ─────────────────────────────
-
+// NOTIFICA BREAKOUT
 async function sendBreakoutSignal(
   symbol,
   interval,
@@ -285,11 +226,8 @@ async function sendBreakoutSignal(
   emas,
   direction
 ) {
-
   const emoji = coinEmojis[symbol] || '🔸';
-
   const zones = calculateFibZones(rangeBox, direction);
-
   const boxSize = rangeBox.size;
 
   const tp = direction === 'long'
@@ -300,9 +238,9 @@ async function sendBreakoutSignal(
     ? candle.close - boxSize * 0.5
     : candle.close + boxSize * 0.5;
 
-  const fibText = zones.map((z, i) => {
-    return `• ${z.label}: $${formatPrice(z.price)}`;
-  }).join('\n');
+  const fibText = zones.map(z =>
+    `• ${z.label}: $${formatPrice(z.price)}`
+  ).join('\n');
 
   const msg = `
 🚀 ${emoji} *BREAKOUT RANGE BOX CONFERMATO*
@@ -312,7 +250,7 @@ async function sendBreakoutSignal(
 
 ${direction === 'long' ? '🟢 LONG' : '🔴 SHORT'}
 
-📍 Prezzo chiusura BR:
+📍 Prezzo chiusura:
 *$${formatPrice(candle.close)}*
 
 📦 *RANGE BOX - 20 CANDELE*
@@ -352,28 +290,19 @@ Attenderà il contatto con un livello e una conferma di inversione prima di invi
 
   await sendTelegramMessage(msg, symbol, interval);
 
-  // Memorizza il breakout per il monitoraggio 5M
   activeBreakouts.push({
-
     symbol,
     interval,
     direction,
-
     breakoutPrice: candle.close,
     breakoutTime: candle.time,
-
     rangeHigh: rangeBox.high,
     rangeLow: rangeBox.low,
     rangeSize: rangeBox.size,
-
     zones,
-
     notifiedZones: [],
-
     last5mChecked: 0,
-
     createdAt: Date.now()
-
   });
 
   console.log(
@@ -381,25 +310,17 @@ Attenderà il contatto con un livello e una conferma di inversione prima di invi
   );
 }
 
-// ─────────────────────────────
-// ANALISI BREAKOUT
-// ─────────────────────────────
-
-async function analyze(symbol, interval) {
-
+// ANALISI BREAKOUT RANGE BOX 15M / 30M
+async function analyzeBreakout(symbol, interval) {
   const rawKlines = await fetchKlines(symbol, interval, 300);
-
   const klines = getClosedKlines(rawKlines, interval);
 
   if (klines.length < 210) return;
 
   const state = lastSignals[symbol][interval];
-
   const candle = klines.at(-1);
 
-  // Evita di analizzare due volte la stessa candela
   if (state.lastClosedTime === candle.time) return;
-
   state.lastClosedTime = candle.time;
 
   const prices = klines.map(k => k.close);
@@ -424,7 +345,6 @@ async function analyze(symbol, interval) {
     values: prices
   }).at(-1);
 
-  // Manteniamo il calcolo MACD originale
   const macdVals = MACD.calculate({
     values: prices,
     fastPeriod: 26,
@@ -435,7 +355,6 @@ async function analyze(symbol, interval) {
   });
 
   if (macdVals.length >= 2) {
-
     const previous = macdVals.at(-2);
     const current = macdVals.at(-1);
 
@@ -445,7 +364,6 @@ async function analyze(symbol, interval) {
       current.MACD !== undefined &&
       current.signal !== undefined
     ) {
-
       const crossover =
         previous.MACD < previous.signal &&
         current.MACD > current.signal ? 'bullish' :
@@ -463,7 +381,6 @@ async function analyze(symbol, interval) {
     }
   }
 
-  // Range Box delle 20 candele precedenti
   const rangeBox = getRangeBox(klines);
 
   if (!Number.isFinite(rangeBox.size) || rangeBox.size <= 0) return;
@@ -472,23 +389,15 @@ async function analyze(symbol, interval) {
 
   const breakout =
     lastPrice > rangeBox.high ? 'up' :
-
     lastPrice < rangeBox.low ? 'down' :
-
     null;
 
-  // Reset quando la candela chiude dentro il box
-  if (
-    lastPrice <= rangeBox.high &&
-    lastPrice >= rangeBox.low
-  ) {
-
+  if (!breakout) {
     state.breakoutDone = false;
-
     return;
   }
 
-  if (!breakout || state.breakoutDone) return;
+  if (state.breakoutDone) return;
 
   const direction = breakout === 'up' ? 'long' : 'short';
 
@@ -499,7 +408,6 @@ async function analyze(symbol, interval) {
     return;
   }
 
-  // Memorizza il breakout
   state.breakoutDone = true;
   state.lastDirection = direction;
 
@@ -522,14 +430,157 @@ async function analyze(symbol, interval) {
   );
 }
 
-// ─────────────────────────────
+// CAMBIO STRUTTURA 3M - BOS + CHoCH
+function isPivotHigh(candles, index) {
+  const pivot = candles[index];
+
+  for (
+    let i = index - SWING_LEFT;
+    i <= index + SWING_RIGHT;
+    i++
+  ) {
+    if (i !== index && candles[i].high >= pivot.high) {
+      return false;
+    }
+  }
+
+  return true;
+}
+
+function isPivotLow(candles, index) {
+  const pivot = candles[index];
+
+  for (
+    let i = index - SWING_LEFT;
+    i <= index + SWING_RIGHT;
+    i++
+  ) {
+    if (i !== index && candles[i].low <= pivot.low) {
+      return false;
+    }
+  }
+
+  return true;
+}
+
+async function sendStructureSignal(
+  symbol,
+  candle,
+  direction,
+  structureType,
+  brokenLevel
+) {
+  const emoji = coinEmojis[symbol] || '🔸';
+  const isLong = direction === 'long';
+
+  const msg = `
+🔔 ${emoji} *CAMBIO STRUTTURA RILEVATO - 3M*
+
+🪙 *${symbol}*
+
+${isLong ? '🟢 ROTTURA RIALZISTA' : '🔴 ROTTURA RIBASSISTA'}
+
+📌 Tipo struttura: *${structureType}*
+
+📍 Livello swing rotto:
+*$${formatPrice(brokenLevel)}*
+
+💰 Chiusura candela:
+*$${formatPrice(candle.close)}*
+
+━━━━━━━━━━━━━━
+
+${structureType === 'CHoCH'
+  ? '⚠️ Possibile inversione della struttura precedente.'
+  : '📈 Rottura nella direzione della struttura corrente.'}
+
+Segnale confermato dalla chiusura della candela 3m.
+`.trim();
+
+  await sendTelegramMessage(msg, symbol, '3m');
+}
+
+async function analyzeStructure3m(symbol) {
+  const rawKlines = await fetchKlines(symbol, '3m', 150);
+  const klines = getClosedKlines(rawKlines, '3m');
+
+  if (klines.length < SWING_LEFT + SWING_RIGHT + 3) return;
+
+  const state = structureStates[symbol];
+  const candle = klines.at(-1);
+
+  if (state.lastClosedTime === candle.time) return;
+  state.lastClosedTime = candle.time;
+
+  const pivotIndex = klines.length - 1 - SWING_RIGHT;
+
+  if (pivotIndex >= SWING_LEFT) {
+    if (isPivotHigh(klines, pivotIndex)) {
+      state.lastSwingHigh = klines[pivotIndex].high;
+    }
+
+    if (isPivotLow(klines, pivotIndex)) {
+      state.lastSwingLow = klines[pivotIndex].low;
+    }
+  }
+
+  const previous = klines.at(-2);
+
+  let direction = null;
+  let brokenLevel = null;
+  let structureType = null;
+
+  const brokeHigh =
+    Number.isFinite(state.lastSwingHigh) &&
+    previous.close <= state.lastSwingHigh &&
+    candle.close > state.lastSwingHigh &&
+    state.lastBrokenHigh !== state.lastSwingHigh;
+
+  const brokeLow =
+    Number.isFinite(state.lastSwingLow) &&
+    previous.close >= state.lastSwingLow &&
+    candle.close < state.lastSwingLow &&
+    state.lastBrokenLow !== state.lastSwingLow;
+
+  if (brokeHigh) {
+    direction = 'long';
+    brokenLevel = state.lastSwingHigh;
+
+    structureType =
+      state.trend === 'down' ? 'CHoCH' : 'BOS';
+
+    state.lastBrokenHigh = state.lastSwingHigh;
+    state.trend = 'up';
+
+  } else if (brokeLow) {
+    direction = 'short';
+    brokenLevel = state.lastSwingLow;
+
+    structureType =
+      state.trend === 'up' ? 'CHoCH' : 'BOS';
+
+    state.lastBrokenLow = state.lastSwingLow;
+    state.trend = 'down';
+  }
+
+  if (!direction) return;
+
+  console.log(
+    `${now()} 🔔 ${structureType} 3m ${symbol} ${direction}`
+  );
+
+  await sendStructureSignal(
+    symbol,
+    candle,
+    direction,
+    structureType,
+    brokenLevel
+  );
+}
+
 // RETEST + INVERSIONE TIMEFRAME 5M
-// ─────────────────────────────
-
 async function checkRetests() {
-
   for (let i = activeBreakouts.length - 1; i >= 0; i--) {
-
     const setup = activeBreakouts[i];
 
     const klines = await fetchKlines(
@@ -545,12 +596,10 @@ async function checkRetests() {
     const previous = closed.at(-2);
     const candle = closed.at(-1);
 
-    // Non controllare due volte la stessa candela 5M
     if (candle.time <= setup.last5mChecked) continue;
 
     setup.last5mChecked = candle.time;
 
-    // Controllo inversione
     const bullishReversal =
       candle.close > candle.open &&
       candle.close > previous.high;
@@ -559,12 +608,9 @@ async function checkRetests() {
       candle.close < candle.open &&
       candle.close < previous.low;
 
-    // Cerca il contatto con uno dei tre livelli Fibonacci
     for (let j = 0; j < setup.zones.length; j++) {
-
       const zone = setup.zones[j];
 
-      // Evita notifiche duplicate sullo stesso livello
       if (setup.notifiedZones.includes(j)) continue;
 
       const tolerance = zone.price * RETEST_TOLERANCE;
@@ -577,17 +623,22 @@ async function checkRetests() {
 
       let confirmed = false;
 
-      if (setup.direction === 'long' && bullishReversal) {
+      if (
+        setup.direction === 'long' &&
+        bullishReversal
+      ) {
         confirmed = true;
       }
 
-      if (setup.direction === 'short' && bearishReversal) {
+      if (
+        setup.direction === 'short' &&
+        bearishReversal
+      ) {
         confirmed = true;
       }
 
       if (!confirmed) continue;
 
-      // Segna il livello come già notificato
       setup.notifiedZones.push(j);
 
       const emoji = coinEmojis[setup.symbol] || '🔸';
@@ -649,10 +700,9 @@ Il livello Fibonacci ha ricevuto una conferma di inversione sul timeframe 5 minu
       );
     }
 
-    // Quando tutti e tre i livelli sono stati notificati,
-    // il setup non necessita più di monitoraggio.
-    if (setup.notifiedZones.length === setup.zones.length) {
-
+    if (
+      setup.notifiedZones.length === setup.zones.length
+    ) {
       console.log(
         `${now()} ✅ Monitoraggio completato ${setup.symbol}[${setup.interval}]`
       );
@@ -662,44 +712,45 @@ Il livello Fibonacci ha ricevuto una conferma di inversione sul timeframe 5 minu
   }
 }
 
-// ─────────────────────────────
 // LOOP PRINCIPALE
-// ─────────────────────────────
-
 let running = false;
 
 async function checkMarket() {
-
   if (running) return;
 
   running = true;
 
   try {
-
     console.log(`${now()} 🔍 Inizio scansione mercato`);
 
     for (const symbol of coins) {
 
-      for (const tf of intervals) {
+      // CAMBIO STRUTTURA: CONTROLLO 3M
+      try {
+        await analyzeStructure3m(symbol);
+      } catch (err) {
+        console.error(
+          `${now()} ❌ Analisi struttura ${symbol}[3m]: ${err.message}`
+        );
+      }
 
+      // RANGE BOX: CONTROLLO 15M E 30M
+      for (const tf of breakoutIntervals) {
         try {
-
-          await analyze(symbol, tf);
-
+          await analyzeBreakout(symbol, tf);
         } catch (err) {
-
           console.error(
-            `${now()} ❌ Analisi ${symbol}[${tf}]: ${err.message}`
+            `${now()} ❌ Analisi breakout ${symbol}[${tf}]: ${err.message}`
           );
-
         }
 
-        await new Promise(resolve => setTimeout(resolve, 350));
+        await new Promise(resolve =>
+          setTimeout(resolve, 350)
+        );
       }
     }
 
-    // Dopo la scansione dei timeframe principali
-    // controlla i retest su 5 minuti
+    // RETEST FIBONACCI: CONTROLLO 5M
     await checkRetests();
 
     console.log(
@@ -707,17 +758,20 @@ async function checkMarket() {
     );
 
   } catch (err) {
-
-    console.error(`${now()} ❌ Errore generale:`, err.message);
+    console.error(
+      `${now()} ❌ Errore generale:`,
+      err.message
+    );
 
   } finally {
-
     running = false;
   }
 }
 
-// Prima scansione
+// AVVIO
 checkMarket();
 
-// Scansione ogni minuto
+// Scansione ogni minuto.
+// Ogni timeframe viene elaborato una sola volta
+// quando la sua candela risulta chiusa.
 setInterval(checkMarket, 60 * 1000);
