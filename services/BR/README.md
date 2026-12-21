@@ -15,6 +15,24 @@ npm install
 npm start
 ```
 
+## Railway entry points
+
+The three bot variants have separate Railway start commands:
+
+```text
+BR:       npm run start:BR
+newBR:    npm run start:newBR
+chat.BR:  npm run start:chatBR
+```
+
+Configure three separate Railway services with Root Directory `services/BR`. Set each service's Watch Paths so that only its entry file triggers redeploy:
+
+```text
+BR:       index.js
+newBR:    newBR.js
+chat.BR:  chat.BR.js
+```
+
 ## Environment Variables
 Create `.env` file in the root of the project:
 ```env

@@ -4,7 +4,10 @@
   "description": "Breakout + EMA5 x Bollinger Bands Bot",
   "main": "index.js",
 "scripts": {
-  "start": "node index.js"
+  "start": "node index.js",
+  "start:BR": "node index.js",
+  "start:newBR": "node newBR.js",
+  "start:chatBR": "node chat.BR.js"
 },
   "engines": {
     "node": "18.x"
